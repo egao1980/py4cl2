@@ -30,8 +30,6 @@ See https://askubuntu.com/questions/1118109/how-do-i-tell-if-a-command-is-runnin
      (asdf:component-pathname
       (asdf:find-component :py4cl2 "python-code"))))
 
-  (defvar *python-startup-error*)  ; couldn't put this inside the :REPORT!
-
   (defvar *python-output-semaphore* (bt:make-semaphore))
   (defvar *python-output-thread*)
 
@@ -44,11 +42,13 @@ See https://askubuntu.com/questions/1118109/how-do-i-tell-if-a-command-is-runnin
 will be executed by PYSTART. The code should not contain single-quotation marks."))
 
 (define-condition python-process-startup-error (error)
-  ((command :initarg :command :reader command))
+  ((command :initarg :command :reader command)
+   (error-output :initarg :error-output :initform nil
+                 :documentation "What the process wrote to its error stream."))
   (:report (lambda (condition stream)
              (format stream "Unable to start python process \"~a\"~%~% Error: ~%~%~a"
                      (command condition)
-                     *python-startup-error*))))
+                     (slot-value condition 'error-output)))))
 
 (defun pystart (&optional (command (config-var 'pycmd)))
   "Start a new python subprocess
@@ -97,7 +97,8 @@ By default this is is set to (CONFIG-VAR 'PYCMD)
                     #+unix
                     (uiop:launch-program
                      (concatenate 'string
-                                  "bash -c \""
+                                  ;; +B: bash 3.2 (macOS) expands braces in the here-document.
+                                  "bash +B -c \""
                                   (bash-escape-string command)
                                   " -u "
                                   ;; Unbuffered is important if flush=True
@@ -123,12 +124,13 @@ By default this is is set to (CONFIG-VAR 'PYCMD)
                      :error-output :stream))
               (sleep 0.1)
               (unless (python-alive-p)
-                (let ((*python-startup-error* (or (ignore-errors
-                                                   (read-stream-content-into-string
-                                                    (uiop:process-info-error-output *python*)))
-                                                  "Unable to fetch more error details on ECL")))
+                (let ((error-output (or (ignore-errors
+                                          (read-stream-content-into-string
+                                           (uiop:process-info-error-output *python*)))
+                                        "Unable to fetch more error details on ECL")))
                   (cerror "Provide another path (setf (config-var 'pycmd) ...)"
-                          'python-process-startup-error :command command))
+                          'python-process-startup-error
+                          :command command :error-output error-output))
                 (format t "~&Provide the path to python binary to use (eg python): ")
                 (let ((cmd (read-line)))
                   (setf (config-var 'pycmd) cmd)
